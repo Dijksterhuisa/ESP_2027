@@ -62,6 +62,6 @@ void setup(){
 
 void loop(){
    getLocalTime(glob_time_buf, glob_buf_size);
-   printf("Huidige tijd: %s\r\n", glob_time_buf);
+   printf("Huidige tijd: %s ~Aron & Daniel\r\n", glob_time_buf);
    delay(3000);
 }
