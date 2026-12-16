@@ -1,16 +1,24 @@
-// press2.ino
-// MIT License (see file LICENSE)
+// Hydraulic Press + timestamps
+#include <WiFi.h>
+#include <time.h>
+#include "secret.h"
+#include "esp_sntp.h"
 
-// LED is active high
+
+// Hardware definition
 #define GPIO_LED 14
 #define GPIO_BUTTONL 26
 #define GPIO_BUTTONR 25    
 
+// global vars
+
+const char* ntpServer = "nl.pool.ntp.org";
 static QueueHandle_t queue;
+static QueueHandle_t audit_queue;
 static const int reset_press = -998;  
 
 //
-// Button Debouncing task:
+// TASK Button Debouncing:
 //
 static void debounce_task(void *argp) {
   unsigned button_gpio = *(unsigned *)argp;
@@ -45,7 +53,7 @@ static void debounce_task(void *argp) {
 }
 
 //
-// Hydraulic Press Task (LED)
+// TASK Hydraulic Press (LED)
 //
 static void press_task(void *argp) {
   static const uint32_t enable = (1 << GPIO_BUTTONL)
@@ -53,6 +61,7 @@ static void press_task(void *argp) {
   BaseType_t s;
   int event;
   uint32_t state = 0;
+  bool press_active = false;
 
   // Make sure press is OFF
   digitalWrite(GPIO_LED, LOW);
@@ -85,12 +94,72 @@ static void press_task(void *argp) {
       // Left and Right buttons are
       // pressed.
       digitalWrite(GPIO_LED, HIGH);
+
+      if (!press_active) {
+        time_t now;
+        time(&now);
+        if (xQueueSendToBack(audit_queue, &now, 0) == pdPASS) {
+          printf("Timestamp toegevoegd aan audit_queue!\n");
+          printf("Aantal timestamps: %u\n", (unsigned)uxQueueMessagesWaiting(audit_queue));
+        }
+        else {
+          time_t oldest_aka_prullebak;
+          xQueueReceive(audit_queue, &oldest_aka_prullebak, 0);
+          xQueueSendToBack(audit_queue, &now, 0);
+          printf("Timestamp toegevoegd aan audit_queue!\n");
+          printf("Aantal timestamps: %u\n", (unsigned)uxQueueMessagesWaiting(audit_queue));
+        }
+        press_active = true;
+      }
+      
+
+      
     } else {
       // Deactivate press
       digitalWrite(GPIO_LED, LOW);
+      press_active = false;
     }
   }
 }
+
+//
+//FUNCTION Connect to NTP Server 
+//
+void SNTP_connect(){
+  const time_t old_past = 1577836800; // 2020-01-01T00:00:00Z printf("\r\nConnect to SNTP server\n");
+  // init time protocol sync
+  sntp_setoperatingmode (SNTP_OPMODE_POLL); 
+  sntp_setservername(0, "pool.ntp.org");
+  sntp_init();
+  setenv("TZ", "CET-1CEST-2, M3.5.0/02:00:00, M10.5.0/03:00:00", 1);
+  tzset();
+
+  bool connected = false;
+  while (not connected ) {
+    delay(500);
+    time_t now;
+    if (time(&now) < old_past ) { // if there is no connection with NTP server than local time returns Unix epoch (1970 date)
+      printf(".");
+    }
+    else {
+      printf(" SNTP CONNECTED\r\n");
+      connected = true;
+    }
+  }
+}
+
+//
+// FUNCTION Connect to WIFI
+//
+void WiFi_connect(){
+  WiFi.begin(ssid, password);
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    printf(".");
+  }
+  printf(" WIFI CONNECTED\r\n");
+}
+
 
 //
 // Initialization:
@@ -104,9 +173,15 @@ void setup() {
 
   delay(2000);  // Allow USB to connect
   Serial.begin(115200);
+
+  WiFi_connect();
+  delay(2000);
+  SNTP_connect();
   
-  queue = xQueueCreate(1, sizeof(int));
+  queue = xQueueCreate(10, sizeof(int));
   assert(queue);
+  audit_queue = xQueueCreate(10, sizeof(time_t));
+  assert(audit_queue);
 
   pinMode(GPIO_LED, OUTPUT);
   pinMode(GPIO_BUTTONL, INPUT_PULLUP);
@@ -147,9 +222,9 @@ void setup() {
   );
   assert(rc == pdPASS);
   assert(h);
+  printf("ESP32 initilized\r\n");
 }
 
 // Not used:
 void loop() {
-  vTaskDelete(nullptr);
 }
